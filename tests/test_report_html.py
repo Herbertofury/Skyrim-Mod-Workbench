@@ -76,3 +76,35 @@ class ReportTests(unittest.TestCase):
             r=subprocess.run([sys.executable,'asset_audit.py',directory,'--html'],capture_output=True)
             self.assertEqual(0,r.returncode)
             self.assertIn(b'Loose asset overlaps',r.stdout)
+
+    def test_cli_surrogate_escaped_without_losing_raw_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / 'manifest.json'
+            receipt = Path(directory) / 'receipt.json'
+            names = ['A\ud800.esp', 'B\udfff.esp', 'C🦊é.esp', '<script>.esp']
+            data = manifest(*(plugin(name, ['Missing.esm']) for name in names))
+            p.write_text(json.dumps(data), encoding='utf-8')
+            before = p.read_bytes()
+            import os
+            env = dict(os.environ, PYTHONIOENCODING='utf-8:strict')
+            result = subprocess.run(
+                [sys.executable, 'workbench.py', str(p), '--html', '--save-report', str(receipt)],
+                capture_output=True, env=env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(before, p.read_bytes())
+            receipt_before = receipt.read_bytes()
+            historical = subprocess.run([sys.executable, 'evidence.py', str(receipt), '--html'],
+                                        capture_output=True, env=env)
+            self.assertEqual(historical.returncode, 0, historical.stderr)
+            self.assertEqual(receipt_before, receipt.read_bytes())
+            for result in (result, historical):
+                doc = result.stdout.decode('utf-8', errors='strict')
+                parsed = Inspect()
+                parsed.feed(doc)
+                self.assertEqual(diagnose(data), json.loads(parsed.pre[-1]))
+                visible = ''.join(parsed.content)
+                self.assertIn(r'A\ud800.esp', visible)
+                self.assertIn(r'B\udfff.esp', visible)
+                self.assertIn('C🦊é.esp', visible)
+                self.assertIn('&lt;script&gt;.esp', doc)
+                self.assertNotIn('<script>', doc)

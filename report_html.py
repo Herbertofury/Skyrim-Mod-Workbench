@@ -1,10 +1,14 @@
 """Offline, script-free HTML presentation of workbench reports."""
 from html import escape
 import json
+import re
 
 
 def text(value):
-    return escape(str(value), quote=True)
+    # POSIX filenames and JSON can carry lone surrogates. Preserve the value in
+    # machine-readable JSON, but show an explicit escape in valid UTF-8 HTML.
+    visible = re.sub(r'[\ud800-\udfff]', lambda match: f'\\u{ord(match[0]):04x}', str(value))
+    return escape(visible, quote=True)
 
 
 def table(headers, rows):
