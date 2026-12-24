@@ -213,7 +213,7 @@ Exit0 means equal supplied headers, exit1 means header differences, and exit2 me
 
 Saved-header comparison validates schema 1, HEDR numeric fields and binary-format ranges, header length bounds, and agreement between the raw flags and derived ESM/ESL flags before comparing. An integrity checksum alone is not enough to establish structurally valid evidence. These checks still do not authenticate the producer, recompute header hashes from absent plugin bytes, or validate records/game compatibility.
 
-Manifest, MO2 modlist and saved-evidence CLI inputs must be regular files (ordinary file symlinks remain supported). Shared intake rejects pipes, devices and directories before reading, rechecks the opened descriptor and bounds bytes read. POSIX nonblocking open also handles a path swapped to a FIFO after preflight. This is not a general filesystem-latency timeout or guarantee against concurrent file mutation; no input files are modified.
+Manifest, MO2 modlist and saved-evidence CLI inputs must be regular files (ordinary file symlinks remain supported). Shared intake rejects pipes, devices and directories before reading, checks the selected target against the opened descriptor and final path, checks descriptor metadata after reading, and bounds bytes read. Ordinary file replacements, symlink retargets and concurrent edits detected during these checks are refused. POSIX nonblocking open also handles a path swapped to a FIFO after preflight. This is a best-effort check, not a general filesystem-latency timeout or guarantee against hostile concurrent file mutation; stop external edits first. No input files are modified.
 
 ### Diagnose dependencies directly from explicit plugin headers
 
