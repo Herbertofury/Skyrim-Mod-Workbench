@@ -40,6 +40,55 @@ class AssetTests(unittest.TestCase):
             self.skipTest('case-insensitive filesystem cannot represent fixture')
         self.assertIsNone(audit([self.a])['overlaps'][0]['proposed_winner_root'])
 
+    def test_file_directory_collision_suppresses_false_no_overlap(self):
+        self.put(self.a, 'textures', b'file')
+        self.put(self.b, 'Textures/Armor.dds', b'child')
+        for roots in ([self.a, self.b], [self.b, self.a]):
+            with self.subTest(roots=roots):
+                report = audit(roots)
+                self.assertFalse(report['complete'])
+                self.assertEqual('incomplete', report['status'])
+                self.assertEqual([], report['overlaps'])
+                self.assertEqual(
+                    {'textures', 'Textures'},
+                    {e['path'] for e in report['errors'] if e['code'] == 'file-directory-conflict'})
+        self.put(self.a, 'shared.txt', b'one')
+        self.put(self.b, 'shared.txt', b'two')
+        report = audit([self.a, self.b])
+        self.assertIsNone(report['overlaps'][0]['proposed_winner_root'])
+
+    def test_structural_conflict_cli_refuses_without_touching_bytes(self):
+        original = self.put(self.a, 'textures', b'file')
+        child = self.put(self.b, 'Textures/Armor.dds', b'child')
+        result = subprocess.run([sys.executable, 'asset_audit.py', str(self.a), str(self.b)],
+                                capture_output=True)
+        self.assertEqual(2, result.returncode)
+        self.assertEqual(audit([self.a, self.b]), json.loads(result.stdout))
+        self.assertEqual(b'file', original.read_bytes())
+        self.assertEqual(b'child', child.read_bytes())
+
+    def test_ordinary_cross_root_directory_case_is_mergeable(self):
+        self.put(self.a, 'Textures/Armor.dds')
+        self.put(self.b, 'textures/Weapon.dds')
+        report = audit([self.a, self.b])
+        self.assertTrue(report['complete'])
+        self.assertEqual('no-loose-overlaps', report['status'])
+        self.assertEqual([], report['errors'])
+
+    def test_same_root_case_aliased_directories_are_incomplete(self):
+        self.put(self.a, 'Textures/Armor.dds')
+        self.put(self.a, 'textures/Weapon.dds')
+        if len(list(self.a.iterdir())) != 2:
+            self.skipTest('case-insensitive filesystem cannot represent fixture')
+        report = audit([self.a])
+        self.assertFalse(report['complete'])
+        self.assertEqual('incomplete', report['status'])
+        self.assertEqual(
+            {'textures', 'Textures'},
+            {e['path'] for e in report['errors'] if e['code'] == 'ambiguous-case-directory'})
+        self.assertEqual(2, report['file_count'])
+        self.assertFalse(report['applied'])
+
     def test_nested_and_duplicate_roots_rejected(self):
         nested = self.a / 'nested'; nested.mkdir()
         for roots in [[self.a, self.a], [self.a, nested], [nested, self.a]]:
