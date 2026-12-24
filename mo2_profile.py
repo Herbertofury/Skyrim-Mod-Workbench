@@ -20,7 +20,12 @@ def parse_modlist(raw):
     contents = raw.decode('utf-8-sig')
     entries = []
     seen = set()
-    for number, line in enumerate(contents.splitlines(), 1):
+    # MO2's pinned reader splits only on LF (QByteArray::split('\n')).
+    # Python splitlines also treats embedded control/Unicode characters as
+    # record separators, inventing entries or truncating actual mod names.
+    for number, line in enumerate(contents.split('\n'), 1):
+        if line.endswith('\r'):
+            line = line[:-1]
         if not line.strip() or line.startswith('#'):
             continue
         if len(line) > 4096 or line[0] not in '+-*':
