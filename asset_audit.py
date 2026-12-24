@@ -16,7 +16,7 @@ def audit(roots, *, max_entries=20000, max_directories=5000):
         raise ValueError("max_entries must be positive")
     if type(max_directories) is not int or max_directories < 1:
         raise ValueError("max_directories must be positive")
-    files, errors, seen_roots = {}, [], set()
+    files, directories, errors, seen_roots = {}, {}, [], set()
     entries_seen = directories_seen = 0
     exhausted = False
 
@@ -76,6 +76,7 @@ def audit(roots, *, max_entries=20000, max_directories=5000):
                             elif getattr(info, "st_file_attributes", 0) & 0x400:
                                 error("reparse-point-skipped", root_index, path)
                             elif stat.S_ISDIR(info.st_mode):
+                                directories.setdefault(path.casefold(), []).append((root_index, path))
                                 stack.append((Path(entry.path), path))
                             elif stat.S_ISREG(info.st_mode):
                                 files.setdefault(path.casefold(), []).append(
@@ -88,6 +89,26 @@ def audit(roots, *, max_entries=20000, max_directories=5000):
                 error("directory-unreadable", root_index, relative)
         if exhausted:
             break
+    # A file and a directory cannot occupy the same hypothetical Data path.
+    # Same-root case aliases also cannot be resolved into a single directory
+    # confidently. Ordinary directory spellings across roots may merge.
+    for key, providers in directories.items():
+        file_providers = files.get(key, ())
+        if len(providers) == 1 and not file_providers:
+            continue
+        roots_with_directory = set()
+        ambiguous_roots = set()
+        for root_index, path in providers:
+            if root_index in roots_with_directory:
+                ambiguous_roots.add(root_index)
+            roots_with_directory.add(root_index)
+        for root_index, path in providers:
+            if root_index in ambiguous_roots:
+                error("ambiguous-case-directory", root_index, path)
+            if file_providers:
+                error("file-directory-conflict", root_index, path)
+        for provider in file_providers:
+            error("file-directory-conflict", provider["root_index"], provider["path"])
     overlaps = []
     for key, providers in sorted(files.items()):
         if len(providers) < 2:
