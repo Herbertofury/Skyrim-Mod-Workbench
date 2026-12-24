@@ -34,6 +34,31 @@ class MO2Tests(unittest.TestCase):
         for raw in [b'LegacyUnmarked',b'+',b'+../Escape',b'+C:\\Escape',b'+A\n-a\n',b'+A\x00',b'\xff', b'+'+b'x'*4096]:
             with self.subTest(raw=raw[:25]),self.assertRaises(ValueError):parse_modlist(raw)
 
+    def test_lf_is_the_only_record_separator(self):
+        # The pinned MO2 reader uses QByteArray::split('\\n'); these Unicode
+        # characters can appear inside a single Windows filename.
+        name = 'One\u2028+Two\u2029-Three\u0085+Four'
+        raw = ('+' + name + '\r\n+Real\n').encode('utf-8')
+        result = parse_modlist(raw)
+        self.assertEqual(['Real', name], result['enabled_regular_names_low_to_high'])
+        self.assertEqual([2, 1], [mod['file_line'] for mod in result['mods']])
+
+    def test_embedded_controls_do_not_create_extra_records(self):
+        for separator in ('\r', '\v', '\f', '\x1c', '\x1d', '\x1e'):
+            with self.subTest(separator=repr(separator)), self.assertRaises(ValueError):
+                parse_modlist(('+One' + separator + '+Injected\n').encode('utf-8'))
+
+    def test_non_lf_inside_a_comment_does_not_create_enabled_mods(self):
+        result = parse_modlist('# comment\v+Injected\u2028+AlsoInjected\r\n+Real\n'.encode('utf-8'))
+        self.assertEqual(['Real'], result['enabled_regular_names_low_to_high'])
+        self.assertEqual(2, result['mods'][0]['file_line'])
+
+    def test_crlf_does_not_consume_the_line_length_budget(self):
+        name = 'x' * 4095
+        for ending in ('\n', '\r\n', ''):
+            with self.subTest(ending=repr(ending)):
+                self.assertEqual(name, parse_modlist(('+' + name + ending).encode())['mods'][0]['name'])
+
     def test_limits(self):
         for raw in [b'#'+b'x'*2_000_000, ''.join(f'+Mod{i}\n' for i in range(4097)).encode()]:
             with self.assertRaises(ValueError):parse_modlist(raw)
