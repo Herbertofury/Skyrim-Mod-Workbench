@@ -25,7 +25,11 @@ def inspect_executable(path, *, windows_binary=False):
     digest = hashlib.sha256()
     read = 0
     identity_fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns')
-    with path.open('rb') as stream:
+    # Prevent a FIFO substituted after lstat from blocking before identity validation.
+    # Refuse final-component symlinks where supported; preserve Windows binary mode.
+    def fingerprint_open(selected, flags):
+        return os.open(selected, flags | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0))
+    with open(path, 'rb', opener=fingerprint_open) as stream:
         opened = os.fstat(stream.fileno())
         if not stat.S_ISREG(opened.st_mode) or any(
                 getattr(before, field) != getattr(opened, field) for field in identity_fields):
