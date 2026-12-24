@@ -77,7 +77,11 @@ def read_header(path, *, budget=None):
     if not stat.S_ISREG(before.st_mode) or getattr(before, 'st_file_attributes', 0) & 0x400:
         raise ValueError('regular non-link plugin required')
     identity_fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns')
-    with path.open('rb') as stream:
+    # A regular path may be replaced by a FIFO before open. On POSIX, open
+    # nonblocking so descriptor validation can reject it before any read.
+    def header_open(path, flags):
+        return os.open(path, flags | getattr(os, 'O_NONBLOCK', 0))
+    with open(path, 'rb', opener=header_open) as stream:
         opened = os.fstat(stream.fileno())
         if not stat.S_ISREG(opened.st_mode) or any(
                 getattr(before, field) != getattr(opened, field) for field in identity_fields):

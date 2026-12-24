@@ -1,8 +1,12 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import struct
+import subprocess
+import sys
+import textwrap
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -142,7 +146,7 @@ class HeaderDescriptorTests(unittest.TestCase):
             budget = [1000]
             # Stable pathname observations do not prove which file was opened.
             with second.open('rb') as replacement:
-                with patch.object(Path, 'open', return_value=replacement):
+                with patch('builtins.open', return_value=replacement):
                     with self.assertRaisesRegex(ValueError, 'changed before'):
                         ph.read_header(first, budget=budget)
             self.assertEqual([1000], budget)
@@ -166,3 +170,42 @@ class HeaderDescriptorTests(unittest.TestCase):
             with patch('os.fstat', side_effect=observed):
                 with self.assertRaisesRegex(ValueError, 'changed during'):
                     ph.read_header(path)
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo') and hasattr(os, 'O_NONBLOCK'), 'POSIX FIFO required')
+    def test_open_replacement_fifo_is_rejected_without_waiting(self):
+        # Patch both Path.open's io.open and builtins.open so the substitution
+        # exercises the precise gap between lstat and open on either version.
+        script = textwrap.dedent("""
+            import json, os, tempfile
+            from pathlib import Path
+            from unittest.mock import patch
+            import plugin_headers as ph
+            with tempfile.TemporaryDirectory() as temporary:
+                first = Path(temporary) / 'First.esp'
+                stable = Path(temporary) / 'Stable.esp'
+                import struct
+                body = struct.pack('<4sHfII', b'HEDR', 12, 1.7, 1, 0x800)
+                raw = struct.pack('<4sIIIIHH', b'TES4', len(body), 0, 0, 0, 44, 0) + body
+                for path in (first, stable):
+                    path.write_bytes(raw)
+                real_open = open
+                def replace_then_open(path, *args, **kwargs):
+                    if Path(path) == first:
+                        first.unlink()
+                        os.mkfifo(first)
+                    return real_open(path, *args, **kwargs)
+                with patch('builtins.open', side_effect=replace_then_open), patch('io.open', side_effect=replace_then_open):
+                    report = ph.inventory([first, stable])
+                assert stable.read_bytes() == raw
+                print(json.dumps(report))
+        """)
+        result = subprocess.run([sys.executable, '-c', script], capture_output=True,
+                                text=True, timeout=5, cwd=Path(__file__).resolve().parents[1])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertFalse(report['complete'])
+        self.assertEqual(report['status'], 'incomplete-header-inventory')
+        self.assertFalse(report['game_verified'])
+        self.assertFalse(report['applied'])
+        self.assertEqual(report['errors'], [{'name': 'First.esp', 'error_type': 'ValueError'}])
+        self.assertEqual([p['name'] for p in report['plugins']], ['Stable.esp'])
